@@ -1,0 +1,98 @@
+const test=require('node:test'),assert=require('node:assert/strict'),{execute}=require('./api/santa')
+process.env.ADMIN_PASSWORD='test'
+let row={rev:0,data:{players:[],time:0,round:1}}
+async function store(method,rev,data){
+ if(method==='GET')return structuredClone(row)
+ if(rev!==row.rev)return false
+ row={rev:rev+1,data};return true
+}
+const call=(action,x={})=>execute({action,round:1,...x},store)
+const admin=(action,x={})=>call(action,{password:'test',version:row.rev,...x})
+test('11 simultaneous draws, recovery and reset',async()=>{
+ const players=Array.from({length:12},(_,i)=>({name:'Người '+i}))
+ await assert.rejects(call('admin'))
+ await admin('save',{players,time:0})
+ const people=players.slice(0,11).map((p,i)=>({...p,key:i.toString().padStart(32,'0'),wish:'Quà '+i}))
+ await assert.rejects(call('join',{...people[0],name:'Khách'}))
+ await Promise.all(people.map(p=>call('join',p)))
+ await assert.rejects(call('join',{...people[1],name:people[0].name}))
+ await assert.rejects(call('draw',people[0]))
+ await call('edit',{...people[0],wish:'Đã sửa'})
+ await admin('save',{players:(await admin('admin')).players,time:Date.now()-10})
+ await assert.rejects(call('edit',people[1]))
+ const run=()=>Promise.all(people.map(p=>call('draw',p)))
+ const result=await run()
+ assert.equal(new Set(result.map(p=>p.name)).size,11)
+ result.forEach((p,i)=>assert.notEqual(p.name,people[i].name))
+ assert.deepEqual(result,await run())
+ assert.ok(result.some(p=>p.wish==='Đã sửa'))
+ assert.deepEqual(Object.keys(result[0]),['name','wish'])
+ await assert.rejects(admin('save',{players,time:0}))
+ const newKey='a'.repeat(32)
+ await assert.rejects(call('login',{name:people[0].name,key:newKey}))
+ await admin('unlock',{id:row.data.players[0].id})
+ await assert.rejects(call('read',people[0]))
+ await call('login',{name:people[0].name,key:newKey})
+ assert.deepEqual(await call('draw',{key:newKey}),result[0])
+ await admin('reset',{confirm:'RESET'})
+ assert.equal(row.data.players.length,12)
+ assert.ok(row.data.players.every(p=>!p.key&&!p.wish))
+ assert.ok((await call('qr',{url:'https://snow-wolf-santa.example.workers.dev/'})).matrix.length>20)
+})
+test('login before wishlist, prevent impersonation and exclude empty wishes',()=>{
+ const game=require('./lib/game')
+ const d={players:['An','Hà','Lan'].map((name,id)=>({name,id:String(id)})),round:1,time:0}
+ const act=(i,action,params={})=>game(d,{action,round:1,key:String(i).repeat(32),...params},'test')
+ act(1,'login',{name:' an '})
+ assert.throws(()=>act(2,'login',{name:'An'}))
+ act(2,'login',{name:'Hà'})
+ act(3,'login',{name:'Lan'})
+ act(1,'edit',{wish:'Sách'})
+ act(2,'edit',{wish:'Cốc'})
+ d.time=1
+ assert.throws(()=>act(3,'draw'))
+ assert.deepEqual(act(1,'draw'),{name:'Hà',wish:'Cốc'})
+ assert.equal(act(1,'login',{name:'An'}).seen,true)
+})
+test('teams: draw stays inside each team, single-wishlist team blocks the draw',async()=>{
+ row={rev:0,data:{players:[],time:0,round:1}}
+ const teams=['HR','Snow Wolf']
+ const players=['A','B','C','D','E'].map((name,i)=>({name,team:i<2?'HR':'Snow Wolf'}))
+ await assert.rejects(admin('save',{players:[{name:'X',team:'Ghost'}],teams,time:0}),/Team không có/)
+ await assert.rejects(admin('save',{players,teams:['HR','hr'],time:0}),/trùng/)
+ await admin('save',{players,teams,time:0})
+ const keys=players.map((_,i)=>String(i).repeat(32))
+ // Only one HR member sends a wishlist: the draw must refuse instead of leaving them out.
+ await call('join',{name:'A',key:keys[0],wish:'a'})
+ for(const i of [2,3,4])await call('join',{name:players[i].name,key:keys[i],wish:'w'+i})
+ let d=await admin('admin')
+ await admin('save',{players:d.players,teams:d.teams,time:Date.now()-10})
+ await assert.rejects(call('draw',{key:keys[2]}),/Team HR chỉ có 1 wishlist/)
+ d=await admin('admin')
+ assert.deepEqual(d.players.map(p=>p.team),['HR','HR','Snow Wolf','Snow Wolf','Snow Wolf'])
+ await admin('save',{players:d.players,teams:d.teams,time:0})
+ await call('join',{name:'B',key:keys[1],wish:'b'})
+ d=await admin('admin')
+ await admin('save',{players:d.players,teams:d.teams,time:Date.now()-10})
+ const byName=Object.fromEntries(players.map(p=>[p.name,p.team]))
+ for(const [i,p] of players.entries()){
+  const got=await call('draw',{key:keys[i]})
+  assert.equal(byName[got.name],p.team)
+  assert.notEqual(got.name,p.name)
+ }
+ assert.equal((await call('read',{key:keys[0]})).team,'HR')
+ await admin('reset',{confirm:'RESET'})
+ assert.deepEqual(row.data.players.map(p=>p.team),['HR','HR','Snow Wolf','Snow Wolf','Snow Wolf'])
+})
+test('open registration: any name can join until the draw opens',async()=>{
+ row={rev:0,data:{players:[],time:0,round:1}}
+ const r=await call('login',{name:'  Nguyễn   Thu Hường ',key:'f'.repeat(32)})
+ assert.equal(r.name,'Nguyễn Thu Hường')
+ assert.equal(row.data.players.length,1)
+ await assert.rejects(call('login',{name:'nguyễn thu hường',key:'e'.repeat(32)}),/thiết bị khác/)
+ await assert.rejects(call('login',{name:'Người khác',key:'f'.repeat(32)}),/tên khác/)
+ const d=await admin('admin')
+ await admin('save',{players:d.players,teams:[],time:Date.now()-10})
+ await assert.rejects(call('login',{name:'Đến muộn',key:'d'.repeat(32)}),/hết thời gian/)
+ assert.equal(row.data.players.length,1)
+})
