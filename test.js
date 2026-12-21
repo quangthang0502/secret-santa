@@ -96,3 +96,28 @@ test('open registration: any name can join until the draw opens',async()=>{
  await assert.rejects(call('login',{name:'Đến muộn',key:'d'.repeat(32)}),/hết thời gian/)
  assert.equal(row.data.players.length,1)
 })
+test('latejoin splices a missed wishlist after a giver who has not opened yet',()=>{
+ const game=require('./lib/game')
+ const d={players:['An','Hà','Lan','Minh'].map((name,i)=>({name,id:String(i),team:i<3?'HR':'Snow Wolf',wish:'Quà '+i})),teams:['HR','Snow Wolf'],round:1,time:1,version:7}
+ d.players[3].wish=undefined
+ const act=(i,action,params={})=>game(d,{action,round:1,key:String(i).repeat(32),...params},'test')
+ const adm=(params)=>game(d,{action:'latejoin',password:'test',version:7,...params},'test')
+ assert.throws(()=>adm({name:'Khiêm',wish:'Sách'}))
+ act(1,'login',{name:'An'});act(2,'login',{name:'Hà'})
+ const seenTarget=act(1,'draw')
+ const before={...d.pairs}
+ assert.throws(()=>adm({name:'Khiêm',wish:'Sách',team:'Snow Wolf'}))
+ assert.throws(()=>adm({name:'Khiêm',wish:'Sách',password:'sai'}))
+ assert.throws(()=>adm({name:'An',wish:'Sách'}))
+ adm({name:' Khiêm ',wish:'Sách',team:'HR'})
+ const k=d.players.find(p=>p.name==='Khiêm')
+ assert.equal(k.team,'HR')
+ assert.deepEqual(act(1,'draw'),seenTarget)
+ const ids=['0','1','2',k.id]
+ assert.deepEqual(new Set(ids.map(i=>d.pairs[i])),new Set(ids))
+ ids.forEach(i=>assert.notEqual(d.pairs[i],i))
+ assert.equal(Object.keys(d.pairs).filter(i=>d.pairs[i]!==before[i]).length,2)
+ act(4,'login',{name:'Khiêm'})
+ assert.equal(act(4,'draw').name,d.players.find(p=>p.id===d.pairs[k.id]).name)
+ assert.throws(()=>adm({name:'Khiêm',wish:'Sách'}))
+})
