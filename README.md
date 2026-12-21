@@ -12,7 +12,7 @@ Live: https://secret-santa.iecgames.workers.dev
 - **Màn mở hộp quà** để xem người mình sẽ tặng quà và wishlist của họ.
 - **Trang quản trị** (`/#admin`, có mật khẩu): quản lý người tham gia, tạo, đổi tên và xoá team, xếp người vào team bằng tay hoặc chia ngẫu nhiên, đặt giờ mở bốc thăm, tải mã QR.
 - **Bốc thăm theo team:** mỗi team bốc thăm riêng và chỉ ghép những người đã gửi wishlist.
-- **Thêm người sau khi đã ghép quà** (lệnh quản trị `latejoin`, gửi `name`, `wish`, `team` kèm mật khẩu và `version`): chèn người đó vào sau một người cùng team **chưa mở hộp quà**. A→B thành A→người mới→B, nên không ai đã xem kết quả bị đổi người nhận.
+- **Thêm người sau khi đã ghép quà** (lệnh quản trị `latejoin`, gửi `name`, `wish`, `team` kèm mật khẩu và `version`): chèn người đó vào sau một người cùng team **chưa mở hộp quà**. A→B thành A→người mới→B, nên không ai đã xem kết quả bị đổi người nhận. Chạy bằng `node scripts/latejoin.mjs "<Họ tên>" "<wishlist>"` (script tự hỏi mật khẩu và team).
 
 ## Cấu trúc
 
